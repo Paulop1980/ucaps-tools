@@ -184,6 +184,11 @@ a{ color:var(--lic); }
 .em-input{ width:100%; border:1px solid var(--line); border-radius:8px; padding:9px 11px; font-family:inherit; margin-top:4px; }
 .em-body{ width:100%; border:1px solid var(--line); border-radius:8px; padding:11px; font-family:inherit; font-size:13px; line-height:1.5; margin-top:4px; resize:vertical; }
 .em-actions{ display:flex; gap:10px; margin-top:16px; justify-content:flex-end; }
+.po-link{ display:block; margin-top:3px; color:var(--navy); }
+.po-link.wait{ color:#9a5b00; }
+.po-link.done{ color:#2f7d4f; text-decoration:none; }
+.po-attach{ font-size:12px; color:#8b6a1f; background:#fdf6e6; border-radius:7px; padding:8px 10px; margin:10px 0 0; }
+.po-sum{ padding:10px 18px; font-size:13px; color:#5d5646; background:#fbf8f1; }
 
 /* budget-specific */
 .kpi-edit-row{ display:flex; align-items:center; gap:6px; margin-top:6px; }
@@ -374,6 +379,9 @@ a{ color:var(--lic); }
     <div class="sec-head"><h2>Open encumbrances by vendor</h2><span>everything still on an open PO</span></div>
     <div class="tbl" id="ov-enc-tbl"></div>
 
+    <div class="sec-head" id="ov-po-head"><h2>PO requests</h2><span>emailed to Val — type the PO # here when she replies</span></div>
+    <div class="tbl" id="ov-po-tbl"></div>
+
     <div class="sec-head"><h2>Renewal radar</h2><span>soonest term-end first — see Licenses &amp; Renewals for details</span></div>
     <div class="radar-track" id="ov-radar"></div>
 
@@ -499,6 +507,7 @@ a{ color:var(--lic); }
 
 <div class="overlay right" id="drawer-ov"><aside class="drawer" id="drawer"></aside></div>
 <div class="overlay center" id="email-ov"><div class="email" id="email"></div></div>
+<div class="overlay center" id="po-ov"><div class="email" id="po-modal" style="max-height:92vh;overflow-y:auto;"></div></div>
 <div class="overlay center" id="att-ov"><div class="email" id="att-modal"></div></div>
 <div class="overlay center" id="recon-ov"><div class="recon-modal" id="recon-modal"></div></div>
 <div class="overlay center" id="draws-ov"><div class="recon-modal" id="draws-modal" style="max-width:640px;width:92vw;max-height:88vh;overflow-y:auto;"></div></div>
@@ -1000,7 +1009,7 @@ function recomputeItemDerived(it){
 function saveAll(){
   var payload = { budgetItems:budgetItems, payrollItems:payrollItems, addlStaff:addlStaff,
     licItems:licItems, baseBudget:baseBudget, overrides:overrides, summit:summit,
-    payrollPostings:payrollPostings, fy:fy };
+    payrollPostings:payrollPostings, fy:fy, poRequests:poRequests, poSettings:poSettings };
   var data = JSON.stringify(payload);
   storageSet(STORAGE_KEY, data).then(function(ok){ flash(ok?"Saved":"Session only"); });
 }
@@ -1056,6 +1065,8 @@ function loadAll(){
         summit = s.summit || summit;
         payrollPostings = (s.payrollPostings && s.payrollPostings.length) ? s.payrollPostings : clone(SEED_PAYROLL_POSTINGS);
         fy = s.fy || fy;
+        poRequests = s.poRequests || [];
+        poSettings = poNormalize(s.poSettings) || poSettings;
         reconcileLicenseBudgetLinks();
         return;
       }catch(e){}
@@ -1219,6 +1230,7 @@ function renderOverview(){
      '<button class="btn tiny" data-action="goto-summit">View details</button></div>') :
     ('<div style="color:#8b8472;">No Summit reconciliation run yet. <button class="btn tiny" data-action="goto-summit">Import a Summit report</button></div>');
 
+  renderPoLog();
   document.getElementById("ov-bottomline").innerHTML =
     '<strong>Bottom line:</strong> UCAPS Operating is '+pctOf(op.paid,op.approved)+' paid with '+money(op.balance)+' remaining after paid and encumbered '+
     '('+money(op.forecast)+' unencumbered forecast still ahead). Integrated Security is '+pctOf(sec.paid,sec.approved)+' paid with '+money(sec.balance)+' remaining '+
@@ -1351,7 +1363,7 @@ function renderOperating(){
     var n = (it.draws||[]).length;
     var popupLabel = n ? (n+' invoice'+(n===1?"":"s")) : (it.notes ? "ⓘ notes" : "ⓘ details");
     return '<div class="item-grid" data-bud-id="'+it.id+'" style="grid-template-columns:'+OP_GRID_COLS+';">'+
-      '<div><input class="cell-in" data-field="vendor" value="'+esc(it.vendor)+'" style="'+(lic?'border-left:3px solid var(--amber);padding-left:6px;':'')+'" />'+licLine+'</div>'+
+      '<div><input class="cell-in" data-field="vendor" value="'+esc(it.vendor)+'" style="'+(lic?'border-left:3px solid var(--amber);padding-left:6px;':'')+'" />'+licLine+poBadgeHtml("budget",it.id)+'</div>'+
       '<div><input class="cell-in" data-field="item" placeholder="Item / description" value="'+esc(it.item||"")+'" />'+
         '<button class="detail-toggle" data-action="manage-item" data-id="'+it.id+'" title="Notes, budgeted amounts &amp; invoices">'+popupLabel+'</button></div>'+
       '<div><select class="status-sel" data-field="category">'+catOpts+'</select></div>'+
@@ -1937,7 +1949,8 @@ function renderLicDrawerView(i){
     ((i.contacts||[]).length?'<div class="dr-block"><h4>Vendor contacts</h4><ul class="contacts">'+contacts+'</ul></div>':"")+
     portal+
     docsBlock+
-    '<button class="btn solid wide" data-action="lic-email" data-id="'+i.id+'">Draft renewal request email</button>';
+    '<button class="btn solid wide" data-action="lic-email" data-id="'+i.id+'">Draft renewal request email</button>'+
+    '<button class="btn wide" style="margin-top:8px;" data-action="po-open" data-type="license" data-id="'+i.id+'">'+(function(){ var r=poLatestFor("license",i.id); return r ? ("✉ Request PO from Val · last: "+(r.po?("PO "+esc(r.po)):("requested "+poShortDate(r.date)))) : "✉ Request PO from Val"; })()+'</button>';
 }
 
 /* ---- drawer: edit mode ---- */
@@ -2477,7 +2490,7 @@ async function exportJSON(){
   var payload={ app:"UCAPS FY27 Budget & Renewal Tracker", version:1, exportedAt:new Date().toISOString(), fy:fy,
     budgetItems:budgetItems, payrollItems:payrollItems, addlStaff:addlStaff, licItems:licItems,
     baseBudget:baseBudget, overrides:overrides, summit:summit,
-    payrollPostings:payrollPostings, blobs:blobs };
+    payrollPostings:payrollPostings, poRequests:poRequests, poSettings:poSettings, blobs:blobs };
   var blob=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"});
   var a=document.createElement("a"); a.href=URL.createObjectURL(blob);
   a.download="UCAPS_FY"+fy+"_Tracker_"+new Date().toISOString().slice(0,10)+".json";
@@ -2506,6 +2519,8 @@ function handleJSONImport(file){
     summit = parsed.summit || summit;
     payrollPostings = (parsed.payrollPostings && parsed.payrollPostings.length) ? parsed.payrollPostings : clone(SEED_PAYROLL_POSTINGS);
     if(parsed.fy) fy = Number(parsed.fy)||fy;
+    poRequests = parsed.poRequests || [];
+    poSettings = poNormalize(parsed.poSettings) || poSettings;
     reconcileLicenseBudgetLinks();
     saveAll(); closeDrawer(); syncFYInput(); renderCurrentTab();
     flash("Imported");
@@ -2801,6 +2816,197 @@ function openSupervisorSummary(){
 }
 
 /* ============================================================
+   PO REQUESTS — email Val to open a PO, log it, record the PO #
+   ============================================================ */
+var poRequests = [];
+var poSettings = { to:"Valerie_Lewis@uml.edu", toName:"Val", speedtypes:{} };
+var poDraft = null;   // the request being composed in the modal
+
+function poNormalize(s){
+  if(!s) return;
+  if(!s.to) s.to="Valerie_Lewis@uml.edu";
+  if(!s.toName) s.toName="Val";
+  if(!s.speedtypes) s.speedtypes={};
+  return s;
+}
+function poToken(s){ return String(s||"").toUpperCase().replace(/&/g," AND ").replace(/[^A-Z0-9]+/g,"_").replace(/^_+|_+$/g,""); }
+function poVendorToken(v){ var w=String(v||"").trim().split(/\s+/)[0]||""; return poToken(w); }
+function poItemCode(desc){
+  var stop={FOR:1,THE:1,AND:1,OF:1,A:1,AN:1,TO:1,IN:1,ON:1,ANNUAL:1,PO:1};
+  var words=poToken(desc).split("_").filter(function(w){ return w && !stop[w] && !/^\d+$/.test(w); });
+  return words.slice(0,3).join("_");
+}
+function poRef(d){ return ["PP",poVendorToken(d.vendor),poToken(d.itemCode)].filter(function(x){return x;}).join("_"); }
+function poAmt(n){ n=Number(n)||0; return n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function poTargetFor(type,id){ return type==="license" ? licById(id) : budById(id); }
+function poTargetLabel(r){
+  var t=poTargetFor(r.targetType,r.targetId);
+  if(!t) return esc(r.vendor)+' <span class="small" style="color:#b3392f;">(line removed)</span>';
+  return esc(r.targetType==="license" ? (t.vendor+" — "+(t.description||"renewal")) : (t.vendor+(t.item?" — "+t.item:"")));
+}
+function poDeptFor(type,id){
+  if(type==="license"){ var b=budgetLinksFor(id)[0]; return b?itemDept(b):"ucaps"; }
+  return itemDept(budById(id));
+}
+function poRequestsFor(type,id){ return poRequests.filter(function(r){ return r.targetType===type && r.targetId===id; }); }
+function poLatestFor(type,id){ var l=poRequestsFor(type,id); return l.length ? l[l.length-1] : null; }
+function poShortDate(iso){ if(!iso) return ""; var d=new Date(iso+"T12:00:00"); return (d.getMonth()+1)+"/"+d.getDate(); }
+function poTodayISO(){ var d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+
+/* Small status line shown on an operating row or renewal: request button, or where the request stands. */
+function poBadgeHtml(type,id){
+  var r=poLatestFor(type,id);
+  if(!r) return '<button class="detail-toggle po-link" data-action="po-open" data-type="'+type+'" data-id="'+id+'" title="Email '+esc(poSettings.toName)+' to open a PO">✉ Request PO</button>';
+  if(r.po) return '<button class="detail-toggle po-link done" data-action="po-open" data-type="'+type+'" data-id="'+id+'" title="PO opened — click to request another">PO '+esc(r.po)+'</button>';
+  return '<button class="detail-toggle po-link wait" data-action="po-goto-log" title="Requested — record the PO # on the Overview">PO requested '+poShortDate(r.date)+' · awaiting #</button>';
+}
+
+function poOpen(type,id){
+  var t=poTargetFor(type,id); if(!t) return;
+  var dept=poDeptFor(type,id);
+  var amount, desc;
+  if(type==="license"){ amount=Number(t.amount)||0; desc=t.description||""; }
+  else {
+    var left=(Number(t.base)||0)-(Number(t.encumbered)||0)-(Number(t.paid)||0);
+    amount = left>0 ? left : (Number(t.base)||0);
+    desc=t.item||"";
+  }
+  poDraft={ targetType:type, targetId:id, dept:dept, vendor:t.vendor||"", amount:round2(amount),
+    speedtype:poSettings.speedtypes[dept]||"", description:desc, itemCode:poItemCode(desc), notes:"",
+    refEdited:false, bodyEdited:false };
+  poDraft.ref=poRef(poDraft);
+  renderPoModal();
+  document.getElementById("po-ov").classList.add("show");
+}
+function poClose(){ document.getElementById("po-ov").classList.remove("show"); poDraft=null; }
+function poEmail(d){
+  var subject="PO Request – "+d.vendor+" – $"+poAmt(d.amount);
+  var desc=String(d.description||"").trim().replace(/\.+$/,"");
+  var body="Hi "+poSettings.toName+",\n\nPlease open a PO for "+d.vendor+" in the amount of "+poAmt(d.amount)+
+    " using speedtype "+(d.speedtype||"[SPEEDTYPE]")+". This is for "+(desc||"[DESCRIPTION]")+".\n\n"+d.ref+"\n\nThank you!\n\n-Paulo";
+  return {subject:subject, body:body};
+}
+function renderPoModal(){
+  var d=poDraft, e=poEmail(d), prior=poRequestsFor(d.targetType,d.targetId);
+  function f(lab,id,val,extra,full){ return '<div class="ef-field'+(full?" full":"")+'"><label>'+lab+'</label><input class="ef-input po-f" id="'+id+'" value="'+esc(val)+'" '+(extra||"")+' /></div>'; }
+  document.getElementById("po-modal").innerHTML=
+    '<button class="x" data-action="po-close">×</button>'+
+    '<h3>PO request — '+esc(d.vendor)+'</h3>'+
+    '<p class="hint" style="margin:4px 0 12px;">'+esc(DEPTS[d.dept].label)+' · '+DEPTS[d.dept].deptId+(prior.length?' · '+prior.length+' earlier request'+(prior.length===1?"":"s")+' on this line':'')+'</p>'+
+    '<div class="ef-grid">'+
+      f("Vendor","po-vendor",d.vendor)+
+      f("Amount ($)","po-amount",d.amount,'type="number" step="0.01"')+
+      f("Speedtype","po-speedtype",d.speedtype,'placeholder="remembered per fund"')+
+      f("Item code","po-itemcode",d.itemCode,'placeholder="e.g. SEOS_KEYFOBS"')+
+      f("Description (finishes “This is for…”)","po-desc",d.description,"",true)+
+      f("Reference","po-ref",d.ref,'style="font-family:\'IBM Plex Mono\',monospace;"',true)+
+      f("Internal notes (not sent)","po-notes",d.notes,'placeholder="optional — only kept in the tracker"',true)+
+    '</div>'+
+    '<div class="em-row" style="margin-top:14px;"><span>To</span><div class="em-to mono">'+esc(poSettings.to)+'</div></div>'+
+    '<label class="em-lab">Subject</label><input class="em-input" id="po-subject" value="'+esc(e.subject)+'" />'+
+    '<label class="em-lab">Message</label><textarea class="em-body" id="po-body" rows="11">'+esc(d.bodyEdited?d.body:e.body)+'</textarea>'+
+    '<p class="po-attach">📎 Attach the quote PDF in your mail app before sending — a web page can\'t attach it for you.</p>'+
+    '<div class="em-actions"><button class="btn ghost" data-action="po-copy">Copy &amp; log</button>'+
+    '<button class="btn solid" data-action="po-send">Open in mail &amp; log</button></div>';
+}
+/* Live-update the reference and the email text as fields change (unless edited by hand). */
+function poFieldInput(el){
+  var d=poDraft; if(!d) return;
+  var map={"po-vendor":"vendor","po-amount":"amount","po-speedtype":"speedtype","po-itemcode":"itemCode","po-desc":"description","po-ref":"ref","po-notes":"notes"};
+  if(el.id==="po-body"){ d.bodyEdited=true; d.body=el.value; return; }
+  if(el.id==="po-subject"){ d.subjectEdited=true; return; }
+  var k=map[el.id]; if(!k) return;
+  d[k]= k==="amount" ? (parseFloat(el.value)||0) : el.value;
+  if(k==="ref") d.refEdited=true;
+  if(!d.refEdited && (k==="vendor"||k==="itemCode")){ d.ref=poRef(d); document.getElementById("po-ref").value=d.ref; }
+  var e=poEmail(d);
+  if(!d.subjectEdited) document.getElementById("po-subject").value=e.subject;
+  if(!d.bodyEdited) document.getElementById("po-body").value=e.body;
+}
+function poLog(){
+  var d=poDraft;
+  if(!d.vendor.trim()||!(d.amount>0)||!String(d.speedtype).trim()){ alert("Vendor, amount and speedtype are required."); return false; }
+  poSettings.speedtypes[d.dept]=String(d.speedtype).trim();
+  poRequests.push({ id:"po-"+genId(), date:poTodayISO(), targetType:d.targetType, targetId:d.targetId, dept:d.dept,
+    vendor:d.vendor.trim(), amount:round2(d.amount), speedtype:String(d.speedtype).trim(), description:d.description.trim(),
+    ref:d.ref.trim(), notes:d.notes.trim(), po:"", openedOn:"" });
+  saveAll();
+  return true;
+}
+function poAfterLog(){ poClose(); if(activeTab==="licenses") renderLicAll(); renderCurrentTab(); }
+function poSend(){
+  var subject=document.getElementById("po-subject").value, body=document.getElementById("po-body").value;
+  if(!poLog()) return;
+  window.location.href="mailto:"+poSettings.to+"?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body);
+  poAfterLog(); flash("PO request logged");
+}
+function poCopy(){
+  var subject=document.getElementById("po-subject").value, body=document.getElementById("po-body").value;
+  if(!poLog()) return;
+  var text="To: "+poSettings.to+"\nSubject: "+subject+"\n\n"+body;
+  if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).catch(function(){ legacyCopy(text); }); } else legacyCopy(text);
+  poAfterLog(); flash("Copied & logged");
+}
+/* Val replied with the PO #: store it on the request and on the line, and count it as encumbered. */
+function poSetNumber(reqId, val){
+  var r=poRequests.filter(function(x){return x.id===reqId;})[0]; if(!r) return;
+  val=String(val||"").trim();
+  var had=!!r.po;
+  r.po=val; r.openedOn = val ? (r.openedOn||poTodayISO()) : "";
+  var t=poTargetFor(r.targetType,r.targetId);
+  if(t && val){
+    if(r.targetType==="license"){
+      if(!t.procurement) t.procurement={};
+      t.procurement.po=val;
+      if(t.status==="Forecast"){ t.status="Encumbrance"; syncStatusFromLicense(t); }
+    } else {
+      t.po=val;
+      if(!had){
+        if((t.draws||[]).length){
+          t.draws.push({id:genId(), date:r.openedOn, po:val, amount:r.amount, status:"Encumbrance", notes:"PO opened ("+r.ref+")"});
+          recomputeItemDerived(t);
+        } else if(t.status==="Forecast"){
+          t.encumbered=round2((Number(t.encumbered)||0)+r.amount); t.status="Encumbrance"; syncStatusFromBudgetItem(t);
+        }
+      }
+    }
+  }
+  saveAll(); renderCurrentTab();
+}
+function poRemove(reqId){
+  if(!confirm("Remove this PO request from the log? (The line's PO # and amounts stay as they are.)")) return;
+  poRequests=poRequests.filter(function(x){return x.id!==reqId;});
+  saveAll(); renderCurrentTab();
+}
+function renderPoLog(){
+  var el=document.getElementById("ov-po-tbl"); if(!el) return;
+  var cols="72px minmax(180px,2fr) 100px minmax(150px,1.3fr) 90px 130px 30px";
+  if(!poRequests.length){
+    el.innerHTML='<div class="empty">No PO requests yet. Use <strong>✉ Request PO</strong> on an Operating Budget line or a renewal to email '+esc(poSettings.toName)+'.</div>';
+    return;
+  }
+  var list=poRequests.slice().sort(function(a,b){
+    if(!a.po!==!b.po) return a.po?1:-1;          // waiting on a PO # first
+    return a.date<b.date?1:(a.date>b.date?-1:0); // newest first
+  });
+  var open=list.filter(function(r){return !r.po;});
+  var openAmt=open.reduce(function(s,r){return s+(Number(r.amount)||0);},0);
+  el.innerHTML=
+    '<div class="po-sum">'+(open.length?('<strong>'+open.length+'</strong> awaiting a PO # · '+money(openAmt)):'All requests have a PO #')+' · '+poRequests.length+' total</div>'+
+    '<div class="item-grid head" style="grid-template-columns:'+cols+';"><div>Sent</div><div>Line</div><div class="ar">Amount</div><div>Reference</div><div>Speedtype</div><div>PO #</div><div></div></div>'+
+    list.map(function(r){
+      return '<div class="item-grid" style="grid-template-columns:'+cols+';">'+
+        '<div class="small mono">'+esc(fmtDate(r.date))+'</div>'+
+        '<div><div>'+poTargetLabel(r)+'</div>'+(r.notes?'<div class="small" style="color:#8b8472;">'+esc(r.notes)+'</div>':'')+'</div>'+
+        '<div class="ar mono small">'+money(r.amount)+'</div>'+
+        '<div class="mono small" style="word-break:break-all;">'+esc(r.ref)+'</div>'+
+        '<div class="mono small">'+esc(r.speedtype)+'</div>'+
+        '<div><input class="cell-in mono" data-po-req="'+r.id+'" placeholder="enter PO #" value="'+esc(r.po)+'" style="'+(r.po?'':'border-color:#d9a441;')+'" /></div>'+
+        '<div><button class="ef-del" data-action="po-remove" data-id="'+r.id+'" title="Remove from log">×</button></div></div>';
+    }).join("");
+}
+
+/* ============================================================
    EVENTS
    ============================================================ */
 document.addEventListener("click",function(ev){
@@ -2833,6 +3039,12 @@ document.addEventListener("click",function(ev){
     else if(act==="att-remove"){ removeAttachment(id, t.getAttribute("data-att")); }
     else if(act==="att-close"){ closeAtt(); }
     else if(act==="lic-email"){ closeDrawer(); openEmail(id); }
+    else if(act==="po-open"){ closeDrawer(); poOpen(t.getAttribute("data-type"), id); }
+    else if(act==="po-close"){ poClose(); }
+    else if(act==="po-send"){ poSend(); }
+    else if(act==="po-copy"){ poCopy(); }
+    else if(act==="po-remove"){ poRemove(id); }
+    else if(act==="po-goto-log"){ switchTab("overview"); setTimeout(function(){ var h=document.getElementById("ov-po-head"); if(h) h.scrollIntoView({behavior:"smooth",block:"start"}); },40); }
     else if(act==="close-email"){ closeEmail(); }
     else if(act==="copy"){ doCopy(); }
     else if(act==="mailto"){ doMailto(t); }
@@ -2872,6 +3084,7 @@ document.addEventListener("click",function(ev){
   if(seg){ licUI.cat=seg.getAttribute("data-cat"); Array.prototype.forEach.call(seg.parentNode.children,function(b){b.classList.remove("on");}); seg.classList.add("on"); renderLicTable(); return; }
   if(ev.target.id==="drawer-ov" && !licEditing) closeDrawer();
   if(ev.target.id==="email-ov") closeEmail();
+  if(ev.target.id==="po-ov") poClose();
   if(ev.target.id==="att-ov") closeAtt();
   if(ev.target.id==="recon-ov") closeReconcile();
   if(ev.target.id==="draws-ov") closeManageItem();
@@ -2883,6 +3096,7 @@ document.addEventListener("change",function(ev){
     var i=licById(el.getAttribute("data-id")); if(i){ i.status=el.value; syncStatusFromLicense(i); saveAll(); renderLicTable(); }
     return;
   }
+  if(el.getAttribute && el.getAttribute("data-po-req")){ poSetNumber(el.getAttribute("data-po-req"), el.value); return; }
   if(el.id==="lic-sel-status"){ licUI.stat=el.value; renderLicTable(); return; }
   if(el.id==="lic-sel-sort"){ licUI.sortBy=el.value; renderLicTable(); return; }
   if(el.id==="op-sel-cat"){ opUI.cat=el.value; renderOperating(); return; }
@@ -2923,8 +3137,9 @@ document.addEventListener("change",function(ev){
 document.addEventListener("input",function(ev){
   if(ev.target.id==="lic-search"){ licUI.query=ev.target.value; renderLicTable(); }
   if(ev.target.id==="op-search"){ opUI.query=ev.target.value; renderOperating(); }
+  if(poDraft && ev.target.closest && ev.target.closest("#po-modal")) poFieldInput(ev.target);
 });
-document.addEventListener("keydown",function(ev){ if(ev.key==="Escape"){ if(licEditing) licCancelEdit(); else { closeDrawer(); closeEmail(); closeReconcile(); closeManageItem(); } } });
+document.addEventListener("keydown",function(ev){ if(ev.key==="Escape"){ if(licEditing) licCancelEdit(); else { closeDrawer(); closeEmail(); poClose(); closeReconcile(); closeManageItem(); } } });
 
 /* ============================================================
    INIT
