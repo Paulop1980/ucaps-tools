@@ -172,6 +172,21 @@ const db = {
       if (error) throw error;
     } catch (e) { console.warn('db.set failed', e); }
   },
+  /* Strict variants: these THROW on any failure instead of returning null.
+     getStrict resolves to null only when the key genuinely does not exist,
+     so callers can tell "no data yet" apart from "couldn't load" and never
+     overwrite real shared data after a failed read. */
+  async getStrict(key) {
+    await ucapsGate(); const sb = await ucapsClient;
+    const { data, error } = await sb.from('ucaps_store').select('value').eq('key', key).maybeSingle();
+    if (error) throw error;
+    return data ? JSON.parse(data.value) : null;
+  },
+  async setStrict(key, value) {
+    await ucapsGate(); const sb = await ucapsClient;
+    const { error } = await sb.from('ucaps_store').upsert({ key, value: JSON.stringify(value), updated_at: new Date().toISOString(), updated_by: _ucapsUser && _ucapsUser.email });
+    if (error) throw error;
+  },
   async del(key) {
     try {
       await ucapsGate(); const sb = await ucapsClient;
@@ -184,7 +199,9 @@ window.db = db;  // budget-tracker checks window.db; a top-level const is not a 
 
 /* ─── database setup (already applied; kept for reference) ──
    See register-tracker/schema.sql for ucaps_users and the
-   ucaps_private.is_approved() / is_admin() helpers.
+   ucaps_private.is_approved() / is_admin() helpers, and
+   db/emergency-phones.sql for the current is_approved() and the
+   ucaps_store policy (it replaced the one below).
 
 create table if not exists public.ucaps_store (
   key        text primary key,
