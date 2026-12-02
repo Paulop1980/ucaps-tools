@@ -455,19 +455,23 @@ document.addEventListener('ucaps:signedin', function(e){
   var who = document.getElementById('whoami');
   if(who && e.detail) who.textContent = e.detail.name || e.detail.email || '';
 });
+/* Resolves true/false. Uses the strict shared save so a failed save is reported, not hidden. */
 function storageSet(k,v){
-  if(window.db && window.db.set){
+  if(window.db && window.db.setStrict){
     var obj; try{ obj = JSON.parse(v); }catch(e){ obj = v; }
-    return window.db.set(k, obj).then(function(){return true;},function(){return false;});
+    return window.db.setStrict(k, obj).then(function(){return true;},function(e){ console.warn('RMA save failed', e); return false;});
   }
   return new Promise(function(res){ try{ localStorage.setItem(k,v); res(true);}catch(e){ res(false);} });
 }
+/* Resolves to the stored string, or null ONLY when the key truly doesn't exist.
+   REJECTS when the read fails (network, sign-in, permissions) so loadAll never
+   mistakes an error for "no data" and overwrites the shared record. */
 function storageGet(k){
-  if(window.db && window.db.get){
-    return window.db.get(k).then(function(val){
+  if(window.db && window.db.getStrict){
+    return window.db.getStrict(k).then(function(val){
       if(val==null) return null;
       return (typeof val==="string") ? val : JSON.stringify(val);
-    },function(){ return null; });
+    });
   }
   return new Promise(function(res){ try{ res(localStorage.getItem(k)); }catch(e){ res(null);} });
 }
@@ -497,8 +501,31 @@ let rmas = [], companies = [], settings = defaultSettings();
 function uid(){ return 'id' + Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
 function clone(x){ return JSON.parse(JSON.stringify(x)); }
 
+/* Set when the shared data couldn't be loaded. While true, nothing is saved, so the
+   real shared record can't be overwritten by the empty/seed data on screen. */
+let loadFailed = false;
+
+function showLoadError(){
+  if(document.getElementById('loadErrorBanner')) return;
+  var b = document.createElement('div');
+  b.id = 'loadErrorBanner';
+  b.setAttribute('role','alert');
+  b.style.cssText = 'position:sticky;top:0;z-index:999;background:#B42318;color:#fff;padding:10px 16px;font-size:14px;text-align:center;';
+  b.innerHTML = '<b>Couldn’t load the shared RMA data.</b> Changes are disabled so nothing gets overwritten. '
+    + '<button type="button" onclick="location.reload()" style="margin-left:8px;padding:3px 10px;border:1px solid #fff;background:transparent;color:#fff;border-radius:4px;cursor:pointer;">Retry</button>';
+  document.body.insertBefore(b, document.body.firstChild);
+}
+
 function saveAll(){
-  return storageSet(STORAGE_KEY, JSON.stringify({ rmas:rmas, companies:companies, settings:settings }));
+  if(loadFailed){
+    toast('Not saved — shared data didn’t load. Reload and try again.');
+    return Promise.resolve(false);
+  }
+  return storageSet(STORAGE_KEY, JSON.stringify({ rmas:rmas, companies:companies, settings:settings }))
+    .then(function(ok){
+      if(!ok) toast('Save failed — check your connection and try again.');
+      return ok;
+    });
 }
 /* Back-compat: pull in anything saved under the old per-field localStorage keys from the
    browser-local version of this tool, so nothing is lost on first load under shared storage. */
@@ -520,13 +547,25 @@ function loadAll(){
         companies = s.companies || [];
         settings = s.settings || defaultSettings();
         return;
-      }catch(e){}
+      }catch(e){
+        // Stored record exists but is unreadable — do NOT replace it with seed data.
+        console.error('RMA data is corrupt; refusing to overwrite', e);
+        loadFailed = true; showLoadError();
+        return;
+      }
     }
+    // Only reached when the key genuinely doesn't exist yet: first-time setup.
     var legacy = legacyLocalData();
     rmas = legacy ? legacy.rmas : clone(SEED_RMAS);
     companies = legacy ? legacy.companies : clone(SEED_COMPANIES);
     settings = legacy ? legacy.settings : defaultSettings();
     return saveAll();
+  }, function(err){
+    // Read failed (network, sign-in, permissions). Keep the screen empty and block saves.
+    console.error('Could not load shared RMA data', err);
+    loadFailed = true;
+    rmas = []; companies = []; settings = defaultSettings();
+    showLoadError();
   });
 }
 
