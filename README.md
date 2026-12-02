@@ -8,15 +8,20 @@ ucaps-tools/              ← your GitHub repository root
 │
 ├── index.html            ← the launcher homepage (this file)
 │
-├── db/
-│   └── emergency-phones.sql ← reference only: database rules still used by the shared
-│                              sign-in (the Emergency Phone apps moved to Power Apps)
-│
 ├── budget-tracker/
 │   └── index.html        ← FY Budget Tracker app
 │
 ├── budget-overview/
 │   └── index.html        ← Budget Overview PDF generator
+│
+├── emergency-phones/
+│   ├── index.html        ← Emergency Phone Testing app (field testers, mobile)
+│   └── schema.sql        ← database tables + security rules. The phone roster itself lives
+│                           only in Supabase (ep_phones / ep_phone_details) — never commit
+│                           extensions, IPs, MACs or install notes to this repo
+│
+├── emergency-phones-admin/
+│   └── index.html        ← Emergency Phone Admin Console (admins only: roster, imports, overdue)
 │
 ├── license-tracker/
 │   └── index.html        ← License & Maintenance Renewal Tracker

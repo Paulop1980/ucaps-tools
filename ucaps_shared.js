@@ -200,7 +200,7 @@ window.db = db;  // budget-tracker checks window.db; a top-level const is not a 
 /* ─── database setup (already applied; kept for reference) ──
    See register-tracker/schema.sql for ucaps_users and the
    ucaps_private.is_approved() / is_admin() helpers, and
-   db/emergency-phones.sql for the current is_approved() and the
+   emergency-phones/schema.sql for the current is_approved() and the
    ucaps_store policy (it replaced the one below).
 
 create table if not exists public.ucaps_store (

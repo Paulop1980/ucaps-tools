@@ -1,9 +1,3 @@
--- REFERENCE ONLY — the Emergency Phone apps moved to Power Apps (Dec 2026) and their
--- folders were removed from this repo. This file is kept because the live database still
--- uses objects defined here that the remaining apps depend on: ucaps_users.tools,
--- ucaps_private.is_ep_user(), the updated is_approved(), and the ucaps_store policy.
--- The ep_* tables and ucaps_ep_* keys still exist in Supabase until someone drops them.
---
 -- UCAPS Emergency Phone Testing — Supabase schema
 -- Requires the shared ucaps_users table and ucaps_private helpers (see register-tracker/schema.sql).
 --
