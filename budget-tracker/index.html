@@ -543,9 +543,11 @@ function fmtSize(b){ b=Number(b)||0; if(b<1024) return b+" B"; if(b<1048576) ret
 function fileExt(name){ var m=/\.([a-z0-9]+)$/i.exec(name||""); return m?m[1].toUpperCase().slice(0,4):"FILE"; }
 function dataURLtoBlob(d){ var parts=d.split(","), mime=(parts[0].match(/:(.*?);/)||[])[1]||"application/octet-stream", bin=atob(parts[1]||""), n=bin.length, u=new Uint8Array(n); while(n--) u[n]=bin.charCodeAt(n); return new Blob([u],{type:mime}); }
 function storageSet(k,v){
-  if(window.db && window.db.set){
+  if(window.db && (window.db.setStrict || window.db.set)){
     var obj; try{ obj = JSON.parse(v); }catch(e){ obj = v; }
-    return window.db.set(k, obj).then(function(){return true;},function(){return false;});
+    /* setStrict reports a failed save (shows "Session only") instead of hiding it. */
+    var fn = window.db.setStrict || window.db.set;
+    return fn.call(window.db, k, obj).then(function(){return true;},function(e){ console.warn('Budget save failed', e); return false;});
   }
   if(window.storage&&window.storage.set){ return window.storage.set(k,v).then(function(){return true;},function(){return false;}); }
   return new Promise(function(res){ try{ localStorage.setItem(k,v); res(true);}catch(e){ res(false);} });
@@ -559,6 +561,18 @@ function storageGet(k){
   }
   if(window.storage&&window.storage.get){ return window.storage.get(k).then(function(r){return r&&r.value?r.value:null;},function(){return null;}); }
   return new Promise(function(res){ try{ res(localStorage.getItem(k)); }catch(e){ res(null);} });
+}
+/* Like storageGet, but REJECTS when the read fails (network, sign-in, permissions) and
+   resolves null ONLY when the key truly doesn't exist. Used by loadAll so a failed read
+   is never mistaken for "no data yet". */
+function storageGetStrict(k){
+  if(window.db && window.db.getStrict){
+    return window.db.getStrict(k).then(function(val){
+      if(val==null) return null;
+      return (typeof val==="string") ? val : JSON.stringify(val);
+    });
+  }
+  return storageGet(k);
 }
 function storageDel(k){
   if(window.db && window.db.set){ try{ window.db.set(k, null); }catch(e){} return; }
@@ -1006,7 +1020,21 @@ function recomputeItemDerived(it){
   syncStatusFromBudgetItem(it);
 }
 
+/* Set when the shared budget data couldn't be loaded. While true nothing is saved, so the
+   sample data on screen can never overwrite the real shared record. */
+var loadFailed = false;
+function showLoadError(){
+  if(document.getElementById("loadErrorBanner")) return;
+  var b = document.createElement("div");
+  b.id = "loadErrorBanner";
+  b.setAttribute("role","alert");
+  b.style.cssText = "position:sticky;top:0;z-index:9999;background:#B42318;color:#fff;padding:10px 16px;font-size:14px;text-align:center;";
+  b.innerHTML = "<b>Couldn\u2019t load the shared budget data.</b> You\u2019re seeing sample figures and changes are disabled so nothing gets overwritten. "
+    + "<button type=\"button\" onclick=\"location.reload()\" style=\"margin-left:8px;padding:3px 10px;border:1px solid #fff;background:transparent;color:#fff;border-radius:4px;cursor:pointer;\">Retry</button>";
+  document.body.insertBefore(b, document.body.firstChild);
+}
 function saveAll(){
+  if(loadFailed){ flash("Not saved \u2014 reload"); return; }
   var payload = { budgetItems:budgetItems, payrollItems:payrollItems, addlStaff:addlStaff,
     licItems:licItems, baseBudget:baseBudget, overrides:overrides, summit:summit,
     payrollPostings:payrollPostings, fy:fy, poRequests:poRequests, poSettings:poSettings };
@@ -1046,8 +1074,17 @@ function normalizePayroll(list, oldForecastRows){
   });
   return list;
 }
+function loadSeedData(){
+  budgetItems = normalizeBudget(clone(SEED_BUDGET));
+  payrollItems = normalizePayroll(clone(SEED_PAYROLL));
+  addlStaff = clone(SEED_ADDL_STAFF);
+  licItems = normalizeLic(clone(LIC_SEED));
+  baseBudget = clone(BASE_BUDGET_DEFAULT);
+  payrollPostings = clone(SEED_PAYROLL_POSTINGS);
+  reconcileLicenseBudgetLinks();
+}
 function loadAll(){
-  return Promise.resolve(storageGet(STORAGE_KEY)).then(function(raw){
+  return Promise.resolve(storageGetStrict(STORAGE_KEY)).then(function(raw){
     if(raw){
       try{
         var s = JSON.parse(raw);
@@ -1069,15 +1106,19 @@ function loadAll(){
         poSettings = poNormalize(s.poSettings) || poSettings;
         reconcileLicenseBudgetLinks();
         return;
-      }catch(e){}
+      }catch(e){
+        // A stored record exists but is unreadable: show samples, but never save over it.
+        console.error("Budget data is corrupt; refusing to overwrite", e);
+        loadFailed = true; loadSeedData(); showLoadError();
+        return;
+      }
     }
-    budgetItems = normalizeBudget(clone(SEED_BUDGET));
-    payrollItems = normalizePayroll(clone(SEED_PAYROLL));
-    addlStaff = clone(SEED_ADDL_STAFF);
-    licItems = normalizeLic(clone(LIC_SEED));
-    baseBudget = clone(BASE_BUDGET_DEFAULT);
-    payrollPostings = clone(SEED_PAYROLL_POSTINGS);
-    reconcileLicenseBudgetLinks();
+    // Only reached when the key genuinely doesn't exist yet: first-time setup.
+    loadSeedData();
+  }, function(err){
+    // Read failed (network, sign-in, permissions): show samples, block saves.
+    console.error("Could not load shared budget data", err);
+    loadFailed = true; loadSeedData(); showLoadError();
   });
 }
 function syncFYInput(){ var el=document.getElementById("fy-input"); if(el) el.value=fy; }
