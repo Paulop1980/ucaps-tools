@@ -107,6 +107,7 @@ a{ color:var(--lic); }
 
 .overlay{ position:fixed; inset:0; background:rgba(10,20,38,.42); z-index:50; display:none; }
 .overlay.show{ display:flex; }
+#att-ov{ z-index:60; }
 .overlay.right{ justify-content:flex-end; }
 .overlay.center{ align-items:center; justify-content:center; padding:24px; }
 .drawer{ width:min(560px,94vw); height:100%; background:var(--paper); overflow-y:auto; padding:30px 28px 44px; position:relative; box-shadow:-20px 0 50px -30px rgba(0,0,0,.5); animation:slide .22s cubic-bezier(.2,.8,.2,1); }
@@ -167,6 +168,9 @@ a{ color:var(--lic); }
 .doc-badge{ flex:none; font-family:'IBM Plex Mono',monospace; font-size:10px; font-weight:700; padding:4px 6px; border-radius:5px; min-width:40px; text-align:center; }
 .doc-badge.df{ background:#e7f1f8; color:var(--lic); }
 .doc-badge.dl{ background:#efe2f5; color:#6b3f8c; }
+.doc-badge.dq{ background:#fdf1de; color:#9a5b00; }
+.doc-badge.di{ background:#e8f3ec; color:#2f7d4f; }
+#bud-docs.drop{ outline:2px dashed var(--lic); outline-offset:4px; border-radius:8px; }
 .doc-main{ flex:1; min-width:0; display:flex; flex-direction:column; }
 .doc-name{ font-size:13px; font-weight:500; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .doc-meta{ font-size:11px; color:#8b8472; }
@@ -1361,7 +1365,8 @@ function renderOperating(){
     var statusOpts = ["Forecast","Encumbrance","Paid"].map(function(s){return '<option value="'+s+'"'+(s===it.status?" selected":"")+'>'+s+'</option>';}).join("");
     var forecast = (Number(it.base)||0) - (Number(it.encumbered)||0) - (Number(it.paid)||0);
     var n = (it.draws||[]).length;
-    var popupLabel = n ? (n+' invoice'+(n===1?"":"s")) : (it.notes ? "ⓘ notes" : "ⓘ details");
+    var nd = (it.attachments||[]).length;
+    var popupLabel = (n ? (n+' invoice'+(n===1?"":"s")) : (it.notes ? "ⓘ notes" : "ⓘ details")) + (nd ? ' · 📎'+nd : '');
     return '<div class="item-grid" data-bud-id="'+it.id+'" style="grid-template-columns:'+OP_GRID_COLS+';">'+
       '<div><input class="cell-in" data-field="vendor" value="'+esc(it.vendor)+'" style="'+(lic?'border-left:3px solid var(--amber);padding-left:6px;':'')+'" />'+licLine+poBadgeHtml("budget",it.id)+'</div>'+
       '<div><input class="cell-in" data-field="item" placeholder="Item / description" value="'+esc(it.item||"")+'" />'+
@@ -1413,7 +1418,8 @@ function budAdd(cat){
 }
 function budDel(id){
   var it=budById(id); if(!it) return;
-  if(confirm('Remove "'+it.vendor+(it.item?" — "+it.item:"")+'" from the budget?')){
+  if(confirm('Remove "'+it.vendor+(it.item?" — "+it.item:"")+'" from the budget?'+((it.attachments||[]).length?" Its attached documents will be deleted too.":""))){
+    (it.attachments||[]).forEach(function(a){ if(a.kind==="file"&&a.key) storageDel(a.key); });
     budgetItems = budgetItems.filter(function(b){return b.id!==id;});
     saveAll(); renderOperating();
   }
@@ -1483,7 +1489,35 @@ function renderManageItemModal(){
     '<button class="btn solid" style="margin-top:10px;" data-action="draw-add">+ Add invoice</button>'+
     '</div>'+
     '</div>'+
+    budDocsBlock(it)+
     '<div class="em-actions"><button class="btn ghost" data-action="mi-close">Close</button></div>';
+}
+var BUD_DOC_TYPES=["Quote","Invoice","Other"];
+function budDocsBlock(it){
+  var tgt="bud:"+it.id;
+  function li(a, removable){
+    var meta=(a.docType?a.docType+" · ":"")+(a.kind==="file"?fmtSize(a.size):"link")+(a.added?" · added "+fmtDate(a.added):"");
+    var cls=a.docType==="Invoice"?"di":(a.docType==="Quote"?"dq":(a.kind==="file"?"df":"dl"));
+    return '<li class="doc"><span class="doc-badge '+cls+'">'+esc(a.docType?({Quote:"QUOTE",Invoice:"INV",Other:"OTHER"}[a.docType]||"DOC"):(a.kind==="file"?fileExt(a.name):"LINK"))+'</span>'+
+      '<div class="doc-main"><span class="doc-name">'+esc(a.name)+'</span><span class="doc-meta">'+esc(meta)+'</span></div>'+
+      '<button class="btn tiny" data-action="att-open" data-att="'+a.id+'">'+(a.kind==="file"?"View":"Open")+'</button>'+
+      (removable?'<button class="ef-del doc-del" data-action="att-remove" data-id="'+tgt+'" data-att="'+a.id+'" title="Remove">×</button>':'')+'</li>';
+  }
+  var order={Quote:0,Invoice:1,Other:2};
+  var mine=(it.attachments||[]).slice().sort(function(a,b){ function rk(x){ return (x.docType in order)?order[x.docType]:2; } return rk(a)-rk(b) || String(b.added||"").localeCompare(String(a.added||"")); });
+  var lic=it.licenseId?licById(it.licenseId):null;
+  var licDocs=lic?(lic.attachments||[]):[];
+  return '<div class="ef-sec" id="bud-docs"><h4>Quotes &amp; invoices</h4>'+
+    (mine.length?'<ul class="docs">'+mine.map(function(a){return li(a,true);}).join("")+'</ul>':'<p class="doc-empty">Nothing attached yet. Choose a type, then attach a file or drop it here.</p>')+
+    (licDocs.length?'<p class="hint" style="margin:12px 0 6px;">From the linked renewal ('+esc(lic.vendor)+'):</p><ul class="docs">'+licDocs.map(function(a){return li(a,false);}).join("")+'</ul>':'')+
+    '<div class="ef-mini" style="align-items:center;"><select class="ef-select" id="bud-doc-type" style="width:auto;">'+
+      BUD_DOC_TYPES.map(function(t){return '<option>'+t+'</option>';}).join("")+'</select>'+
+    '<button class="ef-add" data-action="att-file" data-id="'+tgt+'">+ Attach file</button>'+
+    '<button class="ef-add" data-action="att-link-toggle">+ Add link</button></div>'+
+    '<div class="att-link-form" id="att-link-form"><input class="ef-input" data-key="lk-name" placeholder="Label (optional)" />'+
+    '<input class="ef-input" data-key="lk-url" placeholder="https://… SharePoint, OneDrive, email link" />'+
+    '<button class="btn solid" data-action="att-link-add" data-id="'+tgt+'">Add</button></div>'+
+    '<p class="hint" style="margin-top:8px;">Files up to '+fmtSize(MAX_FILE)+' are stored in the tracker; link anything bigger.</p></div>';
 }
 function miSaveAmounts(){
   var it=budById(manageItemId); if(!it) return;
@@ -2082,9 +2116,20 @@ function licDeleteAgreement(){
 }
 
 /* ---- attachments ---- */
-function findAtt(attId){ var f=null; licItems.forEach(function(i){ (i.attachments||[]).forEach(function(a){ if(a.id===attId) f=a; }); }); return f; }
+function findAtt(attId){ var f=null; licItems.concat(budgetItems).forEach(function(i){ (i.attachments||[]).forEach(function(a){ if(a.id===attId) f=a; }); }); return f; }
+/* Attachment targets: a renewal id, or "bud:<id>" for an Operating Budget line. */
+function attOwner(target){
+  target=String(target||"");
+  if(target.indexOf("bud:")===0){
+    return { item:budById(target.slice(4)), root:"draws-modal", isBud:true,
+      render:function(){ renderManageItemModal(); renderOperating(); } };
+  }
+  return { item:licById(target), root:"drawer", isBud:false,
+    render:function(){ var l=licById(target); if(l) renderLicDrawerView(l); } };
+}
+function budDocType(){ var el=document.getElementById("bud-doc-type"); return el?el.value:"Quote"; }
 function handleFileChosen(file){
-  var i=licById(currentAttachTarget); if(!i||!file) return;
+  var o=attOwner(currentAttachTarget), i=o.item; if(!i||!file) return;
   if(file.size>MAX_FILE){ alert('"'+file.name+'" is '+fmtSize(file.size)+". The app stores files up to "+fmtSize(MAX_FILE)+" reliably — for anything larger, use \"Add link\" to point at SharePoint or a shared drive."); return; }
   var reader=new FileReader();
   reader.onload=function(){
@@ -2092,29 +2137,34 @@ function handleFileChosen(file){
     storageSet(key, reader.result).then(function(okk){
       if(!okk){ alert('Couldn\'t save "'+file.name+'" — the app\'s storage may be full. Try a smaller file, or add it as a link.'); return; }
       if(!i.attachments) i.attachments=[];
-      i.attachments.push({id:attId,kind:"file",name:file.name,mime:file.type||"application/octet-stream",size:file.size,key:key});
-      saveAll(); renderLicDrawerView(i);
+      var att={id:attId,kind:"file",name:file.name,mime:file.type||"application/octet-stream",size:file.size,key:key};
+      if(o.isBud){ att.docType=budDocType(); att.added=poTodayISO(); }
+      i.attachments.push(att);
+      saveAll(); o.render(); flash("Attached");
     });
   };
   reader.readAsDataURL(file);
 }
 function addLink(id){
-  var i=licById(id); if(!i) return;
-  var dr=document.getElementById("drawer");
+  var o=attOwner(id), i=o.item; if(!i) return;
+  var dr=document.getElementById(o.root);
   var url=((dr.querySelector('[data-key="lk-url"]')||{}).value||"").trim();
   var name=((dr.querySelector('[data-key="lk-name"]')||{}).value||"").trim();
   if(!url){ alert("Enter a link URL."); return; }
   if(!/^https?:\/\//i.test(url)) url="https://"+url;
   if(!i.attachments) i.attachments=[];
-  i.attachments.push({id:genId(),kind:"link",name:name||url,url:url});
-  saveAll(); renderLicDrawerView(i);
+  var att={id:genId(),kind:"link",name:name||url,url:url};
+  if(o.isBud){ att.docType=budDocType(); att.added=poTodayISO(); }
+  i.attachments.push(att);
+  saveAll(); o.render();
 }
 function removeAttachment(id,attId){
-  var i=licById(id); if(!i) return;
+  var o=attOwner(id), i=o.item; if(!i) return;
+  if(o.isBud && !confirm("Remove this document from the line?")) return;
   var att=(i.attachments||[]).filter(function(a){return a.id===attId;})[0];
   if(att && att.kind==="file" && att.key) storageDel(att.key);
   i.attachments=(i.attachments||[]).filter(function(a){return a.id!==attId;});
-  saveAll(); renderLicDrawerView(i);
+  saveAll(); o.render();
 }
 function openAttachment(attId){
   var att=findAtt(attId); if(!att) return;
@@ -2479,8 +2529,9 @@ async function exportBudgetExcel(){
 }
 async function exportJSON(){
   var blobs={};
-  for(var k=0;k<licItems.length;k++){
-    var atts=licItems[k].attachments||[];
+  var withAtts=licItems.concat(budgetItems);
+  for(var k=0;k<withAtts.length;k++){
+    var atts=withAtts[k].attachments||[];
     for(var j=0;j<atts.length;j++){
       if(atts[j].kind==="file" && atts[j].key){
         try{ var d=await storageGet(atts[j].key); if(d) blobs[atts[j].key]=d; }catch(e){}
@@ -3032,7 +3083,7 @@ document.addEventListener("click",function(ev){
     else if(act==="rm-contact"){ licRemoveContact(n); }
     else if(act==="sum-amount"){ licSumToAmount(); }
     else if(act==="att-file"){ currentAttachTarget=id; var fi=document.getElementById("att-file-input"); if(fi){ fi.value=""; fi.click(); } }
-    else if(act==="att-link-toggle"){ var lf=document.getElementById("att-link-form"); if(lf) lf.classList.toggle("show"); }
+    else if(act==="att-link-toggle"){ var sec=t.closest(".ef-sec, .dr-block"); var lf=sec?sec.querySelector(".att-link-form"):document.getElementById("att-link-form"); if(lf) lf.classList.toggle("show"); }
     else if(act==="att-link-add"){ addLink(id); }
     else if(act==="att-open"){ openAttachment(t.getAttribute("data-att")); }
     else if(act==="att-download"){ downloadAttachment(t.getAttribute("data-att")); }
@@ -3138,6 +3189,20 @@ document.addEventListener("input",function(ev){
   if(ev.target.id==="lic-search"){ licUI.query=ev.target.value; renderLicTable(); }
   if(ev.target.id==="op-search"){ opUI.query=ev.target.value; renderOperating(); }
   if(poDraft && ev.target.closest && ev.target.closest("#po-modal")) poFieldInput(ev.target);
+});
+document.addEventListener("dragover",function(ev){
+  var z=ev.target.closest && ev.target.closest("#bud-docs"); if(!z) return;
+  ev.preventDefault(); z.classList.add("drop");
+});
+document.addEventListener("dragleave",function(ev){
+  var z=ev.target.closest && ev.target.closest("#bud-docs"); if(z && !z.contains(ev.relatedTarget)) z.classList.remove("drop");
+});
+document.addEventListener("drop",function(ev){
+  var z=ev.target.closest && ev.target.closest("#bud-docs"); if(!z) return;
+  ev.preventDefault(); z.classList.remove("drop");
+  if(!manageItemId || !ev.dataTransfer || !ev.dataTransfer.files.length) return;
+  currentAttachTarget="bud:"+manageItemId;
+  Array.prototype.forEach.call(ev.dataTransfer.files,function(f){ handleFileChosen(f); });
 });
 document.addEventListener("keydown",function(ev){ if(ev.key==="Escape"){ if(licEditing) licCancelEdit(); else { closeDrawer(); closeEmail(); poClose(); closeReconcile(); closeManageItem(); } } });
 
